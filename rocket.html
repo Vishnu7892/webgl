@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Rocket Launch Mission</title>
+<style>body{margin:0;overflow:hidden;font:14px sans-serif}
+#p{position:fixed;top:10px;left:10px;background:#000c;color:#fff;padding:12px;border-radius:8px;width:250px}</style></head>
+<body><canvas id="c"></canvas><div id="p"><b>Rocket Launch Mission</b><br><button id="go">Launch</button> <button id="pause">Pause</button><div id="s"></div></div>
+<script>
+const cv=document.getElementById('c'),gl=cv.getContext('webgl',{preserveDrawingBuffer:true});
+const VS=`attribute vec3 p,n;uniform mat4 vp;uniform vec3 pos,size;varying vec3 vN;
+void main(){vN=n;gl_Position=vp*vec4(p*size+pos,1.0);}`;
+const FS=`precision mediump float;uniform vec3 col;uniform float light,glow;varying vec3 vN;
+void main(){float d=max(dot(vN,normalize(vec3(0.5,0.6,0.7))),0.0);
+gl_FragColor=vec4(col*mix((0.35+0.65*d)*light,1.0,glow),1.0);}`;
+function shader(t,src){const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(s);return s;}
+const pr=gl.createProgram();gl.attachShader(pr,shader(gl.VERTEX_SHADER,VS));
+gl.attachShader(pr,shader(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);gl.useProgram(pr);
+// unit cube: 6 faces, 2 triangles each, interleaved position + normal
+const data=[];
+for(let a=0;a<3;a++)for(const s of[-1,1])
+ for(const[u,v]of[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){
+  const q=[0,0,0],n=[0,0,0];q[a]=s/2;q[(a+1)%3]=u/2;q[(a+2)%3]=v/2;n[a]=s;data.push(...q,...n);}
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);
+['p','n'].forEach((name,i)=>{const l=gl.getAttribLocation(pr,name);gl.enableVertexAttribArray(l);
+ gl.vertexAttribPointer(l,3,gl.FLOAT,false,24,i*12);});
+const U={};for(const k of['vp','pos','size','col','light','glow'])U[k]=gl.getUniformLocation(pr,k);
+function box(x,y,z,w,h,d,c,glow=0){gl.uniform3f(U.pos,x,y-focus,z);gl.uniform3f(U.size,w,h,d);
+ gl.uniform3fv(U.col,c);gl.uniform1f(U.glow,glow);gl.drawArrays(gl.TRIANGLES,0,36);}
+function mul(a,b){const r=new Float32Array(16);for(let c=0;c<4;c++)for(let w=0;w<4;w++)
+ for(let k=0;k<4;k++)r[c*4+w]+=a[k*4+w]*b[c*4+k];return r;}
+function camera(){const f=1/Math.tan(Math.PI/8),asp=cv.width/cv.height,nr=1,fr=200;
+ const P=[f/asp,0,0,0, 0,f,0,0, 0,0,(fr+nr)/(nr-fr),-1, 0,0,2*fr*nr/(nr-fr),0];
+ const T=[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,-dist,1];
+ const c=Math.cos(pitch),s=Math.sin(pitch),C=Math.cos(yaw),S=Math.sin(yaw);
+ const X=[1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1],Y=[C,0,-S,0, 0,1,0,0, S,0,C,0, 0,0,0,1];
+ return mul(P,mul(T,mul(X,Y)));}
+let yaw=0.6,pitch=0.2,dist=36,focus=4,t=-1,paused=false;
+const $=id=>document.getElementById(id);
+const stars=Array.from({length:250},()=>[Math.random()*60-30,Math.random()*60-30,-12-Math.random()*20]);
+// altitude of the rocket (scene units) at mission time t: constant acceleration, then coasting
+function altitude(t){return t<=0?0:t<12?0.6*t*t:86.4+14.4*(t-12);}
+function stageName(t){return t<0?'On the pad':t<6?'Stage 1 burning':t<8?'Stage 2 burning':t<12?'Fairing separated':'Satellite in orbit';}
+function update(dt){if(t>=0&&!paused)t+=dt;}
+// a rounder body made from two overlapping boxes
+function tube(x,y,z,r,h,c){box(x,y,z,r*2,h,r*1.4,c);box(x,y,z,r*1.4,h,r*2,c);}
+function flame(y){const f=1.5+Math.random();box(0,y-f/2,0,0.9,f,0.9,[1,0.55,0.05],1);
+ box(0,y-f/4,0,1,f/2,0.5,[1,0.95,0.4],1);}
+function draw(){
+ cv.width=innerWidth;cv.height=innerHeight;gl.viewport(0,0,cv.width,cv.height);
+ const y=altitude(t),space=Math.min(1,y/70);
+ focus=4+y+(t>12?5:0);
+ gl.clearColor(0.55*(1-space),0.75*(1-space),0.95*(1-space)+0.04*space,1);
+ gl.enable(gl.DEPTH_TEST);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.uniformMatrix4fv(U.vp,false,camera());gl.uniform1f(U.light,1);
+ if(space>0.5)for(const[a,b,c]of stars)box(a,focus+b,c,0.12,0.12,0.12,[1,1,1],1);
+ box(0,-1,0,40,1,40,[0.35,0.5,0.25]);box(0,-0.3,0,8,0.4,8,[0.5,0.5,0.52]);   // ground and pad
+ for(let i=0;i<10;i++){box(-4,i+0.4,0,1.4,0.15,1.4,[0.8,0.2,0.1]);              // launch tower
+  for(const x of[-4.6,-3.4])for(const z of[-0.6,0.6])box(x,i+0.4,z,0.15,1,0.15,[0.8,0.2,0.1]);}
+ // stage 1 falls back after separation at t = 6
+ const s=t-6,y1=t<6?y:altitude(6)+7.2*s-1.5*s*s,x1=t<6?0:s*1.2;
+ if(y1>-1){tube(x1,y1+2.6,0,1,5,[0.92,0.92,0.95]);tube(x1,y1+4.4,0,1.02,0.5,[0.9,0.4,0.1]);
+  for(const k of[-1.5,1.5])tube(x1+k,y1+1.8,0,0.4,3.4,[0.75,0.2,0.15]);}
+ if(t>=0&&t<6)flame(y);
+ if(t<12){tube(0,y+6.6,0,0.8,3,[0.95,0.95,0.97]);if(t>=6)flame(y+5.1);}          // stage 2
+ // fairing halves move apart at t = 8
+ const f=Math.max(0,t-8);
+ if(f<6)for(const side of[-1,1])for(let i=0;i<4;i++){const w=1.5-i*0.35;
+  box(side*(w/4+f*1.5),y+8.4+i*0.55-f*f*0.3,0,w/2,0.55,w,[0.95,0.75,0.2]);}
+ // satellite with solar panels, orbiting after t = 12
+ if(t>=8){const q=Math.max(0,t-12),a=q*0.7;
+  const sx=Math.sin(a)*6,sz=(Math.cos(a)-1)*6,sy=y+8.6+Math.min(q,2);
+  box(sx,sy,sz,1,1,1,[0.85,0.65,0.2]);box(sx,sy+0.7,sz,0.1,0.5,0.1,[1,1,1]);
+  const span=Math.min(2.2,q);
+  if(span>0)for(const k of[-1,1])box(sx+k*(0.5+span/2),sy,sz,span,0.8,0.08,[0.1,0.25,0.75]);}
+ $('s').innerHTML=`Mission time: ${t<0?0:t.toFixed(1)} s<br>Altitude: ${y.toFixed(0)} units<br>Status: ${stageName(t)}`;
+}
+$('go').onclick=()=>{t=0;paused=false;};
+$('pause').onclick=()=>paused=!paused;
+let drag=false;cv.onmousedown=()=>drag=true;onmouseup=()=>drag=false;
+onmousemove=e=>{if(drag){yaw+=e.movementX*0.01;pitch=Math.min(1.4,Math.max(0.05,pitch+e.movementY*0.01));}};
+onwheel=e=>dist=Math.min(80,Math.max(18,dist+e.deltaY*0.03));
+let prev=0;function animate(now){update(Math.min((now-prev)/1000,0.05));prev=now;draw();requestAnimationFrame(animate);}
+requestAnimationFrame(animate);
+</script></body></html>
